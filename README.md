@@ -34,7 +34,7 @@ yet. It holds install steps only, never secrets.
 | 2. Homebrew | Homebrew/Linuxbrew, then `gum`, `chezmoi` and `gh` |
 | 3. 1Password CLI | Installs `op` (or finds `op.exe` on WSL) and checks you're signed in |
 | 4. GitHub over SSH | Uses the 1Password SSH agent, trusts github.com's published host keys, tests the login |
-| 5. GitHub CLI | Signs `gh` in with a token from 1Password (`op://Dev/GitHub/token`), or the browser |
+| 5. GitHub CLI | Signs `gh` in with a token from 1Password (`op://Dev/Homebrew Personal Access Token/token`), or the browser |
 | 6. Dotfiles | `chezmoi init --apply git@github.com:maxludden/dotfiles.git` |
 
 Flags: `--dry-run` (change nothing), `--branch <name>` (apply a dotfiles branch), `--plain`

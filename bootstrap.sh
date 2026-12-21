@@ -236,10 +236,16 @@ exec_item() {  # exec_item <label> <command...>
   if [ "$DRY_RUN" -eq 1 ]; then task_item skip "[dry-run] would run: $label"; return 0; fi
   printf '\n### %s\n' "$label" >>"$LOG"
   if [ "$FANCY" -eq 1 ]; then
+    # The live line must fit on one terminal row, or \r can't redraw it and it repeats.
+    local cols short=$label max
+    cols="$(tput cols 2>/dev/null || echo 80)"
+    max=$(( cols - ${#TASK_NAME} - 52 ))
+    if [ "$max" -lt 10 ]; then max=10; fi
+    if [ "${#short}" -gt "$max" ]; then short="${short:0:$((max - 1))}…"; fi
     "$@" >>"$LOG" 2>&1 </dev/null &
     CHILD=$!
     while kill -0 "$CHILD" 2>/dev/null; do
-      printf '\r\033[K%s' "$(task_line "${SPIN[i % ${#SPIN[@]}]} $label $DIM($(fmt_secs $(( SECONDS - started ))))$RESET")"
+      printf '\r\033[K%s' "$(task_line "${SPIN[i % ${#SPIN[@]}]} $short $DIM($(fmt_secs $(( SECONDS - started ))))$RESET")"
       i=$(( i + 1 )); sleep 0.1
     done
     wait "$CHILD" || rc=$?
@@ -302,6 +308,8 @@ detect_platform() {
       # shellcheck disable=SC1091
       OS_NAME="$( (. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-Linux}") || echo Linux)"
       if [ "$PLATFORM" = wsl ]; then OS_NAME="$OS_NAME on WSL2"; fi ;;
+    MINGW*|MSYS*|CYGWIN*)
+      echo "This is Windows' Git Bash. Run bootstrap.sh inside your WSL Ubuntu terminal instead." >&2; exit 1 ;;
     *) echo "Unsupported OS: $(uname -s)" >&2; exit 1 ;;
   esac
   OS_NAME="$OS_NAME ($(uname -m))"
@@ -401,8 +409,53 @@ github_in_known_hosts() {
 }
 
 # `ssh -T git@github.com` exits 1 even on success; success is the greeting.
+# Keeps what ssh said in SSH_OUT (and the log) so a failure can be explained.
+SSH_OUT=""
 github_ssh_ok() {
-  git_ssh -T -o BatchMode=yes -o ConnectTimeout=10 git@github.com 2>&1 | grep -q 'successfully authenticated'
+  SSH_OUT="$(git_ssh -T -o BatchMode=yes -o ConnectTimeout=15 git@github.com 2>&1 </dev/null | tr -d '\r')"
+  printf '\n### ssh -T git@github.com\n%s\n' "$SSH_OUT" >>"$LOG"
+  printf '%s' "$SSH_OUT" | grep -q 'successfully authenticated'
+}
+
+# The keys the SSH agent that ssh uses offers (Windows ssh-add.exe on WSL).
+agent_keys() {
+  if [ "$PLATFORM" = wsl ]; then ssh-add.exe -l 2>&1 </dev/null | tr -d '\r'
+  else SSH_AUTH_SOCK="$OP_AGENT_SOCK" ssh-add -l 2>&1 </dev/null; fi
+}
+
+# Explain a failed `ssh -T`: print what ssh said and the most likely fix.
+explain_ssh_failure() {
+  local keys
+  keys="$(agent_keys)"
+  printf '\n### ssh-add -l\n%s\n' "$keys" >>"$LOG"
+  note "ssh said: $(printf '%s' "$SSH_OUT" | tail -n 1)"
+  case "$keys" in
+    *"Error connecting to agent"*|*"Could not open a connection"*|*"communication with agent failed"*)
+      if [ "$PLATFORM" = wsl ]; then
+        note "Windows ssh.exe can't reach 1Password's SSH agent. Usually Windows' own"
+        note "\"OpenSSH Authentication Agent\" service holds the pipe 1Password needs."
+        note "In an administrator PowerShell:  Stop-Service ssh-agent; Set-Service ssh-agent -StartupType Disabled"
+        note "Then in 1Password for Windows: Settings > Developer > \"Use the SSH agent\" (turn it off and on)."
+      else
+        note "ssh can't reach 1Password's SSH agent: Settings > Developer > \"Use the SSH agent\"."
+      fi ;;
+    *"no identities"*)
+      note "1Password's SSH agent is running but offers no keys. Your GitHub key must be an"
+      note "\"SSH Key\" item in your Personal (or Private) vault, or allowed in 1Password's agent.toml." ;;
+    *)
+      case "$SSH_OUT" in
+        *"Permission denied (publickey)"*)
+          note "1Password offered keys ($(printf '%s\n' "$keys" | grep -c .)), but GitHub accepts none of them for sign-in."
+          note "Add the public key at https://github.com/settings/keys as an Authentication key."
+          note "(A key added only as a Signing key does not count here.)" ;;
+        *"Host key verification failed"*|*"REMOTE HOST IDENTIFICATION"*)
+          note "ssh doesn't trust github.com's host key. Check $(known_hosts_file) for an old github.com line." ;;
+        *"timed out"*|*"Could not resolve"*|*"Network is unreachable"*)
+          note "ssh couldn't reach github.com on port 22 (network, VPN or firewall)." ;;
+        *"agent refused"*|*"sign_and_send_pubkey"*)
+          note "1Password didn't approve the key. Unlock it and approve the prompt when ssh asks." ;;
+      esac ;;
+  esac
 }
 
 gh_signed_in() { have gh && gh auth status --hostname github.com >/dev/null 2>&1; }
@@ -518,9 +571,22 @@ step_github_ssh() {
   if [ "$DRY_RUN" -eq 1 ]; then task_item skip "[dry-run] would test ssh -T git@github.com"
   elif github_ssh_ok; then task_item ok "GitHub accepts your 1Password SSH key"
   else
-    task_item fail "GitHub refused the SSH connection"
-    action "Check that your GitHub SSH key is in 1Password and added at github.com/settings/keys."
-    fail_exit
+    # Explain, let the user fix it, and try again (up to 3 times) before giving up.
+    tries=0
+    while :; do
+      explain_ssh_failure
+      tries=$(( tries + 1 ))
+      if [ "$tries" -gt 3 ] || ! can_prompt; then break; fi
+      pause "Fix the above, then test again."
+      if github_ssh_ok; then break; fi
+    done
+    if printf '%s' "$SSH_OUT" | grep -q 'successfully authenticated'; then
+      task_item ok "GitHub accepts your 1Password SSH key"
+    else
+      task_item fail "GitHub refused the SSH connection"
+      action "Test by hand: $( [ "$PLATFORM" = wsl ] && echo 'ssh.exe' || echo 'ssh' ) -T git@github.com   (keys offered: $( [ "$PLATFORM" = wsl ] && echo 'ssh-add.exe' || echo 'ssh-add' ) -l)"
+      fail_exit
+    fi
   fi
   task_end
 }

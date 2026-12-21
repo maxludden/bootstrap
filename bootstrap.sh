@@ -30,7 +30,7 @@ set -euo pipefail
 SCRIPT_VERSION="2026.12.21"
 DOTFILES_REPO="${DOTFILES_REPO:-git@github.com:maxludden/dotfiles.git}"
 # 1Password reference to a GitHub token for `gh` (optional; the browser sign-in is the fallback).
-GH_TOKEN_REF="${GH_TOKEN_REF:-op://Dev/GitHub/token}"
+GH_TOKEN_REF="${GH_TOKEN_REF:-op://Dev/Homebrew Personal Access Token/token}"
 
 DRY_RUN=0
 PLAIN=0
@@ -53,7 +53,7 @@ Environment:
   NO_COLOR=1           Disable colors.
   DOTFILES_REPO=<url>  Repo to apply (default: git@github.com:maxludden/dotfiles.git).
   GH_TOKEN_REF=<ref>   1Password reference to a GitHub token for gh
-                       (default: op://Dev/GitHub/token).
+                       (default: op://Dev/Homebrew Personal Access Token/token).
 USAGE
 }
 

@@ -236,10 +236,16 @@ exec_item() {  # exec_item <label> <command...>
   if [ "$DRY_RUN" -eq 1 ]; then task_item skip "[dry-run] would run: $label"; return 0; fi
   printf '\n### %s\n' "$label" >>"$LOG"
   if [ "$FANCY" -eq 1 ]; then
+    # The live line must fit on one terminal row, or \r can't redraw it and it repeats.
+    local cols short=$label max
+    cols="$(tput cols 2>/dev/null || echo 80)"
+    max=$(( cols - ${#TASK_NAME} - 52 ))
+    if [ "$max" -lt 10 ]; then max=10; fi
+    if [ "${#short}" -gt "$max" ]; then short="${short:0:$((max - 1))}…"; fi
     "$@" >>"$LOG" 2>&1 </dev/null &
     CHILD=$!
     while kill -0 "$CHILD" 2>/dev/null; do
-      printf '\r\033[K%s' "$(task_line "${SPIN[i % ${#SPIN[@]}]} $label $DIM($(fmt_secs $(( SECONDS - started ))))$RESET")"
+      printf '\r\033[K%s' "$(task_line "${SPIN[i % ${#SPIN[@]}]} $short $DIM($(fmt_secs $(( SECONDS - started ))))$RESET")"
       i=$(( i + 1 )); sleep 0.1
     done
     wait "$CHILD" || rc=$?
@@ -302,6 +308,8 @@ detect_platform() {
       # shellcheck disable=SC1091
       OS_NAME="$( (. /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-Linux}") || echo Linux)"
       if [ "$PLATFORM" = wsl ]; then OS_NAME="$OS_NAME on WSL2"; fi ;;
+    MINGW*|MSYS*|CYGWIN*)
+      echo "This is Windows' Git Bash. Run bootstrap.sh inside your WSL Ubuntu terminal instead." >&2; exit 1 ;;
     *) echo "Unsupported OS: $(uname -s)" >&2; exit 1 ;;
   esac
   OS_NAME="$OS_NAME ($(uname -m))"

@@ -17,10 +17,26 @@ yet. It holds install steps only, never secrets.
 
 ## Installation
 
+Where each step runs:
+
+- **macOS:** everything runs in Terminal.
+- **Windows 11 + WSL2:** step 1 runs in Windows (the 1Password app and an administrator
+  PowerShell). Step 2 runs **inside your WSL Ubuntu terminal**, not PowerShell.
+
 1. Install [1Password](https://1password.com/downloads) and sign in. In **Settings → Developer**,
    turn on **Integrate with 1Password CLI** and **Use the SSH agent**.
-   On WSL: do this in the Windows app, and run `winget install AgileBits.1Password.CLI` in Windows.
-2. Run:
+   - **Windows (for WSL):** in an **administrator PowerShell**, install the CLI and stop Windows'
+     own SSH agent, which blocks 1Password's:
+
+     ```powershell
+     winget install AgileBits.1Password.CLI
+     Stop-Service ssh-agent; Set-Service ssh-agent -StartupType Disabled
+     ```
+
+     Then turn **Use the SSH agent** off and on in 1Password once.
+   - Your GitHub SSH key must be on GitHub as an **Authentication** key
+     ([github.com/settings/keys](https://github.com/settings/keys)), not only a Signing key.
+2. In Terminal (macOS) or your WSL Ubuntu terminal (Windows), run:
 
    ```sh
    bash -c "$(curl -fsSL https://raw.githubusercontent.com/maxludden/bootstrap/main/bootstrap.sh)"

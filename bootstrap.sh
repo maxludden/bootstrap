@@ -3,23 +3,21 @@
 #  bootstrap.sh  -  first run on a new macOS or Ubuntu (WSL2) machine
 # =============================================================================
 #
-#  BEFORE YOU RUN IT
-#    Install 1Password, sign in, and turn on (Settings > Developer):
-#      - "Integrate with 1Password CLI"
-#      - "Use the SSH agent"  (with your GitHub SSH key stored in 1Password)
-#    On WSL, do this in the Windows 1Password app and install the Windows op CLI
-#    (winget install AgileBits.1Password.CLI).
+#  Nothing to do first: maxludden/dotfiles is public, so it clones over HTTPS
+#  with no SSH key, token or 1Password.
 #
 #  WHAT IT DOES (6 steps)
 #    1. Build tools     macOS: Xcode Command Line Tools | Ubuntu: apt basics
 #    2. Homebrew        Homebrew/Linuxbrew, then gum (the UI), chezmoi and gh
-#    3. 1Password CLI   install op (macOS/Linux) or find op.exe (WSL); check sign-in
-#    4. GitHub SSH      point git at the 1Password SSH agent, trust github.com's
-#                       published host keys, and test the connection
-#    5. GitHub CLI      sign gh in with a token read from 1Password (or the browser)
-#    6. Dotfiles        chezmoi init --apply from the private maxludden/dotfiles repo
+#    3. Dotfiles        chezmoi init --apply https://github.com/maxludden/dotfiles.git
+#  Then, for secrets, commit signing and pushing (these only warn; setup is done):
+#    4. 1Password CLI   install op (macOS/Linux) or find op.exe (WSL); check sign-in
+#    5. SSH agent       check the 1Password SSH agent (commit signing, ssh remotes)
+#                       and that GitHub accepts its key
+#    6. GitHub CLI      sign gh in (token from 1Password, or the browser) so git
+#                       can push over HTTPS
 #
-#  After step 6, chezmoi owns everything else: packages, zsh config, the weekly
+#  After step 3, chezmoi owns everything else: packages, zsh config, the weekly
 #  sync. Re-running this script is safe; finished work is skipped.
 #
 #  Run ./bootstrap.sh --help for flags.
@@ -27,8 +25,8 @@
 # shellcheck disable=SC2086,SC2119,SC2120  # rule() takes an optional width; $SUDO and $APT_INSTALL are intentionally unquoted
 set -euo pipefail
 
-SCRIPT_VERSION="2026.12.21"
-DOTFILES_REPO="${DOTFILES_REPO:-git@github.com:maxludden/dotfiles.git}"
+SCRIPT_VERSION="2026.12.22"
+DOTFILES_REPO="${DOTFILES_REPO:-https://github.com/maxludden/dotfiles.git}"
 # 1Password reference to a GitHub token for `gh` (optional; the browser sign-in is the fallback).
 GH_TOKEN_REF="${GH_TOKEN_REF:-op://Dev/Homebrew Personal Access Token/token}"
 
@@ -514,28 +512,28 @@ step_brew() {
   task_end
 }
 
-# Step 3 -----------------------------------------------------------------------
+# Step 4 -----------------------------------------------------------------------
 step_op() {
   local tries=0
   step "1Password CLI" "op reads your secrets; the 1Password app unlocks it (Touch ID on a Mac)."
   task_start "1Password" 2
 
   if have "$OP"; then task_item skip "$OP already installed"
-  elif [ "$PLATFORM" = macos ]; then exec_item "brew install --cask 1password-cli" brew install --cask 1password-cli
-  elif [ "$PLATFORM" = linux ] && [ "$HAVE_APT" -eq 1 ]; then exec_item "apt install 1password-cli (1Password's repo)" install_op_apt
+  elif [ "$PLATFORM" = macos ]; then exec_soft "brew install --cask 1password-cli" brew install --cask 1password-cli
+  elif [ "$PLATFORM" = linux ] && [ "$HAVE_APT" -eq 1 ]; then exec_soft "apt install 1password-cli (1Password's repo)" install_op_apt
   else
-    task_item fail "op.exe not found from WSL"
-    action "On Windows, run: winget install AgileBits.1Password.CLI  (then reopen this terminal)"
-    fail_exit
+    task_item warn "op.exe not found from WSL"
+    action "On Windows, run: winget install AgileBits.1Password.CLI  (then reopen this terminal and re-run)"
+    task_end; return 0
   fi
 
   if [ "$DRY_RUN" -eq 1 ]; then task_item skip "[dry-run] would check the 1Password sign-in"; task_end; return 0; fi
   while ! op_ready; do
     tries=$(( tries + 1 ))
     if ! can_prompt || [ "$tries" -gt 3 ]; then
-      task_item fail "op can't reach a signed-in 1Password"
+      task_item warn "op can't reach a signed-in 1Password"
       action "In the 1Password app: sign in, then Settings > Developer > Integrate with 1Password CLI."
-      fail_exit
+      task_end; return 0
     fi
     pause "Open the 1Password app, sign in, and turn on Settings > Developer > \"Integrate with 1Password CLI\"."
     "$OP" signin >/dev/null 2>&1 </dev/tty || true
@@ -544,15 +542,15 @@ step_op() {
   task_end
 }
 
-# Step 4 -----------------------------------------------------------------------
+# Step 5 -----------------------------------------------------------------------
 step_github_ssh() {
   local tries=0
-  step "GitHub over SSH" "git uses your SSH key from 1Password, so it can clone the private dotfiles repo."
-  task_start "GitHub SSH" 3
+  step "SSH agent" "1Password's SSH agent signs your commits; GitHub should accept its key. Optional."
+  task_start "SSH agent" 3
 
   if [ "$PLATFORM" = wsl ]; then
     if have ssh.exe; then task_item skip "using Windows ssh.exe (reaches the Windows 1Password agent)"
-    else task_item fail "ssh.exe not found"; action "Enable OpenSSH Client in Windows Optional Features."; fail_exit; fi
+    else task_item warn "ssh.exe not found"; action "Enable OpenSSH Client in Windows Optional Features."; task_end; return 0; fi
   elif [ -S "$OP_AGENT_SOCK" ]; then task_item skip "1Password SSH agent is running"
   elif [ "$DRY_RUN" -eq 1 ]; then task_item skip "[dry-run] would check the 1Password SSH agent"
   else
@@ -561,7 +559,7 @@ step_github_ssh() {
       pause "In 1Password: Settings > Developer > turn on \"Use the SSH agent\"."
     done
     if [ -S "$OP_AGENT_SOCK" ]; then task_item ok "1Password SSH agent is running"
-    else task_item fail "1Password SSH agent not found"; fail_exit; fi
+    else task_item warn "1Password SSH agent not found"; action "In 1Password: Settings > Developer > Use the SSH agent, then re-run."; task_end; return 0; fi
   fi
 
   if github_in_known_hosts; then task_item skip "github.com host keys already trusted"
@@ -583,46 +581,46 @@ step_github_ssh() {
     if printf '%s' "$SSH_OUT" | grep -q 'successfully authenticated'; then
       task_item ok "GitHub accepts your 1Password SSH key"
     else
-      task_item fail "GitHub refused the SSH connection"
+      task_item warn "GitHub refused the SSH connection"
       action "Test by hand: $( [ "$PLATFORM" = wsl ] && echo 'ssh.exe' || echo 'ssh' ) -T git@github.com   (keys offered: $( [ "$PLATFORM" = wsl ] && echo 'ssh-add.exe' || echo 'ssh-add' ) -l)"
-      fail_exit
     fi
   fi
   task_end
 }
 
-# Step 5 -----------------------------------------------------------------------
-gh_login_with_token() { "$OP" read --no-newline "$GH_TOKEN_REF" | gh auth login --hostname github.com --git-protocol ssh --with-token; }
+# Step 6 -----------------------------------------------------------------------
+gh_login_with_token() { "$OP" read --no-newline "$GH_TOKEN_REF" | gh auth login --hostname github.com --git-protocol https --with-token; }
 
 step_gh() {
-  step "GitHub CLI" "Signs gh in. Prefers a token stored in 1Password; falls back to the browser."
-  task_start "GitHub CLI" 1
+  step "GitHub CLI" "Signs gh in so git can push. Prefers a token stored in 1Password; falls back to the browser."
+  task_start "GitHub CLI" 2
   if ! have gh && [ "$DRY_RUN" -eq 0 ]; then task_item warn "gh not installed (brew step skipped?)"
   elif gh_signed_in; then task_item skip "gh already signed in"
   elif [ "$DRY_RUN" -eq 1 ]; then task_item skip "[dry-run] would sign gh in"
   elif "$OP" read "$GH_TOKEN_REF" >/dev/null 2>&1; then exec_soft "gh auth login with the token from 1Password" gh_login_with_token
   elif can_prompt && confirm "No GitHub token at $GH_TOKEN_REF. Sign gh in with your browser instead?"; then
-    if gh auth login --hostname github.com --git-protocol ssh --web </dev/tty; then task_item ok "gh signed in (browser)"
+    if gh auth login --hostname github.com --git-protocol https --web </dev/tty; then task_item ok "gh signed in (browser)"
     else task_item warn "gh sign-in did not finish"; fi
   else
     task_item warn "gh not signed in"
     action "Sign gh in later: gh auth login  (or save a token at $GH_TOKEN_REF and re-run)"
   fi
+  if [ "$DRY_RUN" -eq 1 ]; then task_item skip "[dry-run] would run gh auth setup-git"
+  elif gh_signed_in; then exec_soft "Let git push over HTTPS with gh's login (gh auth setup-git)" gh auth setup-git
+  else task_item skip "git push sign-in (needs gh signed in)"; fi
   task_end
 }
 
-# Step 6 -----------------------------------------------------------------------
+# Step 3 -----------------------------------------------------------------------
 chezmoi_init() {
   local args=(init --apply)
   if [ -n "$BRANCH" ]; then args+=(--branch "$BRANCH"); fi
-  if [ "$PLATFORM" = wsl ]; then export GIT_SSH_COMMAND=ssh.exe
-  else export SSH_AUTH_SOCK="$OP_AGENT_SOCK"; fi
   # Foreground: chezmoi asks its one-time questions (name, email, machine role, ...).
   chezmoi "${args[@]}" "$DOTFILES_REPO" </dev/tty
 }
 
 step_dotfiles() {
-  step "Dotfiles" "chezmoi clones maxludden/dotfiles, asks a few questions once, then applies it."
+  step "Dotfiles" "chezmoi clones maxludden/dotfiles over HTTPS, asks a few questions once, then applies it."
   task_start "chezmoi" 1
   if [ "$DRY_RUN" -eq 1 ]; then task_item skip "[dry-run] would run: chezmoi init --apply ${BRANCH:+--branch $BRANCH }$DOTFILES_REPO"
   elif ! have chezmoi; then task_item fail "chezmoi not installed"; fail_exit
@@ -697,10 +695,10 @@ main() {
 
   step_build_tools
   step_brew
+  step_dotfiles
   step_op
   step_github_ssh
   step_gh
-  step_dotfiles
 
   print_summary
 }

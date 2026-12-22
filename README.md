@@ -10,37 +10,34 @@
 
 # bootstrap
 
-The first command I run on a new macOS or Ubuntu (WSL2) machine. It gets GitHub access from
-1Password, then hands over to [chezmoi](https://www.chezmoi.io), which applies my private
-dotfiles repo. The script is public because a fresh machine can't download from a private repo
-yet. It holds install steps only, never secrets.
+The first command I run on a new macOS or Ubuntu (WSL2) machine. It installs the basics, then
+hands over to [chezmoi](https://www.chezmoi.io), which clones my public
+[dotfiles](https://github.com/maxludden/dotfiles) repo over HTTPS and applies it. Nothing needs
+setting up first: no SSH key, token or 1Password. It holds install steps only, never secrets.
 
 ## Installation
 
-Where each step runs:
+In Terminal (macOS) or **inside your WSL Ubuntu terminal** (Windows, not PowerShell), run:
 
-- **macOS:** everything runs in Terminal.
-- **Windows 11 + WSL2:** step 1 runs in Windows (the 1Password app and an administrator
-  PowerShell). Step 2 runs **inside your WSL Ubuntu terminal**, not PowerShell.
+```sh
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/maxludden/bootstrap/main/bootstrap.sh)"
+```
+
+Steps 4 to 6 set up 1Password, commit signing and pushing. They only warn if something is missing,
+because the machine is already set up by then. To get them all green:
 
 1. Install [1Password](https://1password.com/downloads) and sign in. In **Settings → Developer**,
    turn on **Integrate with 1Password CLI** and **Use the SSH agent**.
-   - **Windows (for WSL):** in an **administrator PowerShell**, install the CLI and stop Windows'
-     own SSH agent, which blocks 1Password's:
+2. **Windows (for WSL):** in an **administrator PowerShell**, install the CLI and stop Windows'
+   own SSH agent, which blocks 1Password's:
 
-     ```powershell
-     winget install AgileBits.1Password.CLI
-     Stop-Service ssh-agent; Set-Service ssh-agent -StartupType Disabled
-     ```
-
-     Then turn **Use the SSH agent** off and on in 1Password once.
-   - Your GitHub SSH key must be on GitHub as an **Authentication** key
-     ([github.com/settings/keys](https://github.com/settings/keys)), not only a Signing key.
-2. In Terminal (macOS) or your WSL Ubuntu terminal (Windows), run:
-
-   ```sh
-   bash -c "$(curl -fsSL https://raw.githubusercontent.com/maxludden/bootstrap/main/bootstrap.sh)"
+   ```powershell
+   winget install AgileBits.1Password.CLI
+   Stop-Service ssh-agent; Set-Service ssh-agent -StartupType Disabled
    ```
+
+   Then turn **Use the SSH agent** off and on in 1Password once.
+3. Re-run the script. Finished steps are skipped.
 
 ## Usage
 
@@ -48,10 +45,10 @@ Where each step runs:
 | --- | --- |
 | 1. Build tools | Xcode Command Line Tools (macOS) or the apt basics (Ubuntu) |
 | 2. Homebrew | Homebrew/Linuxbrew, then `gum`, `chezmoi` and `gh` |
-| 3. 1Password CLI | Installs `op` (or finds `op.exe` on WSL) and checks you're signed in |
-| 4. GitHub over SSH | Uses the 1Password SSH agent, trusts github.com's published host keys, tests the login |
-| 5. GitHub CLI | Signs `gh` in with a token from 1Password (`op://Dev/Homebrew Personal Access Token/token`), or the browser |
-| 6. Dotfiles | `chezmoi init --apply git@github.com:maxludden/dotfiles.git` |
+| 3. Dotfiles | `chezmoi init --apply https://github.com/maxludden/dotfiles.git` |
+| 4. 1Password CLI | Installs `op` (or finds `op.exe` on WSL) and checks you're signed in. Warns only |
+| 5. SSH agent | Checks the 1Password SSH agent (commit signing) and that GitHub accepts its key. Warns only |
+| 6. GitHub CLI | Signs `gh` in with a token from 1Password (`op://Dev/Homebrew Personal Access Token/token`) or the browser, then `gh auth setup-git` so git can push over HTTPS. Warns only |
 
 Flags: `--dry-run` (change nothing), `--branch <name>` (apply a dotfiles branch), `--plain`
 (no spinners or gum), `-h`. Environment: `NO_COLOR`, `DOTFILES_REPO`, `GH_TOKEN_REF`.
